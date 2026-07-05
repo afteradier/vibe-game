@@ -40,6 +40,8 @@ void main() {
 export const POST_FRAG = /* glsl */ `
 uniform sampler2D tDiffuse;   // the low-res scene render
 uniform vec2 uResolution;     // low-res target size (e.g. 320x240)
+uniform float uAberration;    // chromatic aberration strength (0 = off)
+uniform float uVignette;      // vignette strength (0 = off)
 varying vec2 vUv;
 
 // 2x2 Bayer cell value (0..3) for p with components in {0,1}.
@@ -55,12 +57,23 @@ float bayer4(vec2 pix) {
 }
 
 void main() {
-    vec3 color = texture2D(tDiffuse, vUv).rgb;
+    // Chromatic aberration: split R/B samples radially from center. The
+    // offset scales with distance from center so the middle stays sharp.
+    vec2 caOff = (vUv - 0.5) * uAberration;
+    vec3 color = vec3(
+        texture2D(tDiffuse, vUv + caOff).r,
+        texture2D(tDiffuse, vUv).g,
+        texture2D(tDiffuse, vUv - caOff).b
+    );
 
     // The offscreen target holds LINEAR color (three.js only applies the
     // sRGB output transform to the default framebuffer), so gamma-encode
     // here — and dither AFTER gamma, on display-space values.
     color = pow(clamp(color, 0.0, 1.0), vec3(1.0 / 2.2));
+
+    // Vignette — darkens the frame edges; driven up indoors / during scares.
+    float vd = distance(vUv, vec2(0.5));
+    color *= 1.0 - uVignette * smoothstep(0.2, 0.78, vd);
 
     // Dither pattern is anchored to the LOW-RES pixel grid, so the dots
     // stay chunky after upscaling instead of being screen-resolution fine.
